@@ -184,6 +184,155 @@ describe("formatMoney", () => {
   });
 });
 
+describe("formatMoney compact notation", () => {
+  test("is opt-in and leaves standard output unchanged", () => {
+    assert.equal(formatMoney(123456, { currency: "EGP" }), "1,234.56 ج.م.");
+    assert.equal(
+      formatMoney(123456, { currency: "EGP", notation: "standard" }),
+      "1,234.56 ج.م.",
+    );
+  });
+
+  test("keeps exact piastres below 1,000 major units", () => {
+    assert.equal(
+      formatMoney(999, { currency: "EGP", notation: "compact" }),
+      "9.99 ج.م.",
+    );
+    assert.equal(
+      formatMoney(1_000, { currency: "EGP", notation: "compact" }),
+      "10 ج.م.",
+    );
+    assert.equal(
+      formatMoney(5, { currency: "EGP", notation: "compact" }),
+      "0.05 ج.م.",
+    );
+  });
+
+  test("scales at 1,000 / 1,000,000 major-unit boundaries", () => {
+    assert.equal(
+      formatMoney(100_000, { currency: "EGP", notation: "compact" }),
+      "1 ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(1_000_000, { currency: "EGP", notation: "compact" }),
+      "10 ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(100_000_000, { currency: "EGP", notation: "compact" }),
+      "1 مليون ج.م.",
+    );
+  });
+
+  test("rounds 999,949 minor units up to 10 ألف", () => {
+    assert.equal(
+      formatMoney(999_949, { currency: "EGP", notation: "compact" }),
+      "10 ألف ج.م.",
+    );
+    // 999,999.99 EGP would round to 1,000 ألف, so it promotes to مليون.
+    assert.equal(
+      formatMoney(99_999_999, {
+        currency: "EGP",
+        notation: "compact",
+      }),
+      "1 مليون ج.م.",
+    );
+  });
+
+  test("supports negatives and accounting style", () => {
+    assert.equal(
+      formatMoney(-123_456, { currency: "EGP", notation: "compact" }),
+      "-1.2 ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(-999_949, { currency: "EGP", notation: "compact" }),
+      "-10 ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(-123_456, {
+        currency: "EGP",
+        notation: "compact",
+        accounting: true,
+      }),
+      "(1.2 ألف ج.م.)",
+    );
+  });
+
+  test("works with eastern digits and every currency display", () => {
+    assert.equal(
+      formatMoney(123_456, {
+        currency: "EGP",
+        notation: "compact",
+        digits: "eastern",
+      }),
+      "١٫٢ ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(1_000_000, {
+        currency: "EGP",
+        notation: "compact",
+        digits: "eastern",
+      }),
+      "١٠ ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(1_234_560, { currency: "USD", notation: "compact" }),
+      "$12.3 ألف",
+    );
+    assert.equal(
+      formatMoney(1_234_560, {
+        currency: "EGP",
+        notation: "compact",
+        currencyDisplay: "code",
+      }),
+      "12.3 ألف EGP",
+    );
+    assert.equal(
+      formatMoney(1_234_560, {
+        currency: "EGP",
+        notation: "compact",
+        currencyDisplay: "none",
+      }),
+      "12.3 ألف",
+    );
+  });
+
+  test("honours the rounding mode at the one-decimal boundary", () => {
+    // 10,550 EGP is exactly 10.55 ألف.
+    assert.equal(
+      formatMoney(1_055_000, { currency: "EGP", notation: "compact" }),
+      "10.6 ألف ج.م.",
+    );
+    assert.equal(
+      formatMoney(1_055_000, {
+        currency: "EGP",
+        notation: "compact",
+        rounding: "down",
+      }),
+      "10.5 ألف ج.م.",
+    );
+    // 10,450 EGP is 10.45 ألف; half-even keeps the even tenth (10.4).
+    assert.equal(
+      formatMoney(1_045_000, {
+        currency: "EGP",
+        notation: "compact",
+        rounding: "half-even",
+      }),
+      "10.4 ألف ج.م.",
+    );
+  });
+
+  test("groups very large values while capped at مليار", () => {
+    assert.equal(
+      formatMoney(150_000_000_000_000, {
+        currency: "EGP",
+        notation: "compact",
+        currencyDisplay: "none",
+      }),
+      "1,500 مليار",
+    );
+  });
+});
+
 describe("parseMoney", () => {
   test("parses symbols, codes and Arabic names", () => {
     assert.deepEqual(parseMoney("1,234.56 ج.م."), money(123456, "EGP"));

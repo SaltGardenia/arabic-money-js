@@ -115,6 +115,11 @@ export interface FormatOptions {
   symbolPosition?: "before" | "after";
   /** Show negatives in parentheses, e.g. `(1,234.56 ج.م.)`. Default `false`. */
   accounting?: boolean;
+  /**
+   * `"standard"` (default) shows the full amount. `"compact"` abbreviates
+   * large amounts with ألف / مليون / مليار, e.g. `"1.2 ألف ج.م."`.
+   */
+  notation?: "standard" | "compact";
 }
 
 export interface ParseOptions {
@@ -459,6 +464,78 @@ function groupThousands(intPart: string, separator: string): string {
   return groups.join(separator);
 }
 
+const COMPACT_SCALES = [
+  { power: 9, word: "مليار" },
+  { power: 6, word: "مليون" },
+  { power: 3, word: "ألف" },
+] as const;
+
+/**
+ * Compact number text without sign or currency.
+ *
+ * Rules (exact, BigInt-backed):
+ * - Below 1,000 major units the exact amount is shown, dropping all-zero
+ *   piastres: 999 minor units → `"9.99"`, 1,000 → `"10"`.
+ * - At or above 1,000 major units the amount is expressed in the largest
+ *   unit (ألف / مليون / مليار) that keeps it >= 1, rounded to one decimal
+ *   with `rounding`. A zero fraction is dropped.
+ * - If rounding reaches 1,000 of a unit (e.g. 999,999.99 EGP), the next
+ *   unit is used, so output never says `"1,000 ألف"`.
+ */
+function formatCompactNumber(
+  minorUnits: number,
+  digits: DigitSystem,
+  thousandsSeparator: string,
+  decimalSeparator: string,
+  rounding: RoundingMode,
+): string {
+  const sign: 1 | -1 = minorUnits < 0 ? -1 : 1;
+  const magnitude = BigInt(Math.abs(minorUnits));
+
+  const assemble = (whole: string, fraction: string, word = ""): string => {
+    const intPart = groupThousands(whole, thousandsSeparator);
+    const base = fraction === ""
+      ? intPart
+      : `${intPart}${decimalSeparator}${fraction}`;
+    const text = word === "" ? base : `${base} ${word}`;
+    return convertDigits(text, digits);
+  };
+
+  // 1,000 major units in minor units (all currencies use exponent 2).
+  if (magnitude < 100_000n) {
+    const padded = magnitude.toString().padStart(3, "0");
+    const whole = padded.slice(0, -2);
+    const fraction = padded.slice(-2).replace(/0+$/, "");
+    return assemble(whole, fraction);
+  }
+
+  let scaleIndex = COMPACT_SCALES.findIndex(
+    ({ power }) => magnitude >= 10n ** BigInt(2 + power),
+  );
+  if (scaleIndex === -1) scaleIndex = COMPACT_SCALES.length - 1;
+
+  for (;;) {
+    const { power, word } = COMPACT_SCALES[scaleIndex] as {
+      power: number;
+      word: string;
+    };
+    // Tenths of the scaled unit: minor / 10^(2 + power), rounded to 1 dp.
+    const tenths = roundToScale(
+      { sign, coefficient: magnitude, scale: 2 + power },
+      1,
+      rounding,
+    );
+    const absTenths = tenths < 0n ? -tenths : tenths;
+    if (absTenths < 10_000n || scaleIndex === 0) {
+      const whole = (absTenths / 10n).toString();
+      const fraction =
+        absTenths % 10n === 0n ? "" : (absTenths % 10n).toString();
+      return assemble(whole, fraction, word);
+    }
+    scaleIndex -= 1;
+  }
+}
+
 /**
  * Format minor units (or a Money value) for display.
  *
@@ -496,34 +573,48 @@ export function formatMoney(
   }
   if (showFraction === "never") fractionDigits = 0;
 
-  const scaled = roundToScale(
-    {
-      sign: value.minorUnits < 0 ? -1 : 1,
-      coefficient: BigInt(Math.abs(value.minorUnits)),
-      scale: info.exponent,
-    },
-    fractionDigits,
-    options.rounding ?? "half-up",
-  );
-  const negative = scaled < 0n;
-  const abs = (negative ? -scaled : scaled)
-    .toString()
-    .padStart(fractionDigits + 1, "0");
-  let intPart = fractionDigits === 0 ? abs : abs.slice(0, -fractionDigits);
-  let fracPart = fractionDigits === 0 ? "" : abs.slice(-fractionDigits);
-  if (showFraction === "auto" && /^0*$/.test(fracPart)) fracPart = "";
-
   const thousandsSeparator =
     options.thousandsSeparator ??
     (options.useGrouping === false ? "" : digits === "eastern" ? "٬" : ",");
   const decimalSeparator =
     options.decimalSeparator ?? (digits === "eastern" ? "٫" : ".");
+  const rounding = options.rounding ?? "half-up";
 
-  intPart = groupThousands(intPart, thousandsSeparator);
-  let numberText = fracPart
-    ? `${intPart}${decimalSeparator}${fracPart}`
-    : intPart;
-  numberText = convertDigits(numberText, digits);
+  let negative: boolean;
+  let numberText: string;
+  if (options.notation === "compact") {
+    negative = value.minorUnits < 0;
+    numberText = formatCompactNumber(
+      value.minorUnits,
+      digits,
+      thousandsSeparator,
+      decimalSeparator,
+      rounding,
+    );
+  } else {
+    const scaled = roundToScale(
+      {
+        sign: value.minorUnits < 0 ? -1 : 1,
+        coefficient: BigInt(Math.abs(value.minorUnits)),
+        scale: info.exponent,
+      },
+      fractionDigits,
+      rounding,
+    );
+    negative = scaled < 0n;
+    const abs = (negative ? -scaled : scaled)
+      .toString()
+      .padStart(fractionDigits + 1, "0");
+    let intPart = fractionDigits === 0 ? abs : abs.slice(0, -fractionDigits);
+    let fracPart = fractionDigits === 0 ? "" : abs.slice(-fractionDigits);
+    if (showFraction === "auto" && /^0*$/.test(fracPart)) fracPart = "";
+
+    intPart = groupThousands(intPart, thousandsSeparator);
+    numberText = fracPart
+      ? `${intPart}${decimalSeparator}${fracPart}`
+      : intPart;
+    numberText = convertDigits(numberText, digits);
+  }
 
   const display = options.currencyDisplay ?? "symbol";
   let label = "";
