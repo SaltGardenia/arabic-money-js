@@ -57,6 +57,25 @@ Options: `digits` (`"western"` | `"eastern"`), `currencyDisplay`
 `useGrouping`, `thousandsSeparator`, `decimalSeparator`, `symbolPosition`,
 `accounting`.
 
+### Differences from `Intl.NumberFormat`
+
+The number itself — digits, grouping, decimal separator, fraction digits and
+sign — matches `Intl.NumberFormat("en-EG"` / `"ar-EG", { style: "currency" })`
+after normalizing Arabic-Indic digits. The tests cross-check this for EGP, SAR,
+AED and USD.
+
+The display deliberately differs in three ways:
+
+| | `Intl.NumberFormat` | `formatMoney` |
+| --- | --- | --- |
+| EGP / SAR / AED symbol | ISO code before the number (`EGP 1,234.56`) | Arabic symbol after the number (`1,234.56 ج.م.`) |
+| USD in `ar-EG` | `US$` after the number | `$` before the number |
+| Spacing and direction marks | no-break space, ALM/RTL marks | a regular space, no direction marks |
+
+Negative amounts put the sign before the number (`-1,234.56 ج.م.`), while
+`Intl` puts it before the code (`-EGP 1,234.56`); `accounting: true` gives the
+parenthesised form.
+
 ## Parsing
 
 `parseMoney` accepts symbols, ISO codes and Arabic currency names, in either

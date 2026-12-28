@@ -365,3 +365,61 @@ describe("digit conversion", () => {
     assert.equal(convertDigits("طلب ١٢٣", "western"), "طلب 123");
   });
 });
+
+describe("formatMoney — cross-check against Intl.NumberFormat", () => {
+  const symbols = { EGP: "ج.م.", SAR: "ر.س.", AED: "د.إ.", USD: "$" };
+  const cases = [
+    ["EGP", 0],
+    ["EGP", 5],
+    ["EGP", 123456],
+    ["EGP", -123456],
+    ["EGP", 123456789],
+    ["SAR", 123456],
+    ["SAR", -123456],
+    ["AED", 123456],
+    ["AED", -123456],
+    ["USD", 5],
+    ["USD", 123456],
+    ["USD", -123456],
+  ];
+
+  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
+  const westernize = (text) =>
+    text
+      .replace(/[٠-٩]/g, (digit) => String(arabicDigits.indexOf(digit)))
+      .replace(/٬/g, ",")
+      .replace(/٫/g, ".");
+
+  // Pull the numeric part out of an Intl string: bidi marks and symbols are
+  // documented differences, the digits, separators, sign and grouping are not.
+  function intlNumber(text) {
+    const clean = text.replace(/[\u061c\u200e\u200f\u00a0]/g, "");
+    const firstDigit = clean.search(/[0-9٠-٩]/);
+    const negative = clean.slice(0, firstDigit).includes("-");
+    const match = clean.slice(firstDigit).match(/[0-9٠-٩][0-9٠-٩٬٫,.]*/);
+    assert.ok(match, `no number in ${JSON.stringify(text)}`);
+    return (negative ? "-" : "") + westernize(match[0]);
+  }
+
+  function ourNumber(text, currency) {
+    return text.split(symbols[currency]).join("").replace(/\s+/g, "");
+  }
+
+  for (const [currency, amount] of cases) {
+    test(`${currency} ${amount} keeps the en-EG and ar-EG number shape`, () => {
+      const value = amount / 100;
+      const ours = ourNumber(formatMoney(amount, { currency }), currency);
+      const en = new Intl.NumberFormat("en-EG", { style: "currency", currency }).format(value);
+      const ar = new Intl.NumberFormat("ar-EG", { style: "currency", currency }).format(value);
+      assert.equal(ours, intlNumber(en));
+      assert.equal(ours, intlNumber(ar));
+    });
+  }
+
+  test("documents the intentional symbol and spacing differences", () => {
+    assert.equal(formatMoney(123456, { currency: "EGP" }), "1,234.56 ج.م.");
+    assert.equal(new Intl.NumberFormat("en-EG", { style: "currency", currency: "EGP" }).format(1234.56), "EGP\u00a01,234.56");
+    assert.equal(formatMoney(123456, { currency: "USD" }), "$1,234.56");
+    assert.equal(new Intl.NumberFormat("ar-EG", { style: "currency", currency: "USD" }).format(1234.56), "\u200f١٬٢٣٤٫٥٦\u00a0US$");
+  });
+});
