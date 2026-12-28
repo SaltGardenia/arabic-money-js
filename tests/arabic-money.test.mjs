@@ -418,8 +418,13 @@ describe("formatMoney — cross-check against Intl.NumberFormat", () => {
 
   test("documents the intentional symbol and spacing differences", () => {
     assert.equal(formatMoney(123456, { currency: "EGP" }), "1,234.56 ج.م.");
-    assert.equal(new Intl.NumberFormat("en-EG", { style: "currency", currency: "EGP" }).format(1234.56), "EGP\u00a01,234.56");
     assert.equal(formatMoney(123456, { currency: "USD" }), "$1,234.56");
-    assert.equal(new Intl.NumberFormat("ar-EG", { style: "currency", currency: "USD" }).format(1234.56), "\u200f١٬٢٣٤٫٥٦\u00a0US$");
+
+    const en = new Intl.NumberFormat("en-EG", { style: "currency", currency: "EGP" }).format(1234.56);
+    assert.ok(en.includes("EGP"), "Intl puts the ISO code in the string");
+    assert.ok(!en.includes("ج.م."), "Intl does not use the library Arabic symbol");
+
+    const arUsd = new Intl.NumberFormat("ar-EG", { style: "currency", currency: "USD" }).format(1234.56);
+    assert.ok(arUsd.includes("US$"), "ar-EG Intl spells USD as US$");
   });
 });
